@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.pyc
+
+# Output
+out/
+
+# IDE
+.vscode/
+
+# OS
+.DS_Store
+
+# Archives
+*.zip
+
+# Logs
+*.log

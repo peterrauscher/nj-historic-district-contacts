@@ -8,7 +8,7 @@ from bs4 import BeautifulSoup
 
 # Load the historic districts GeoJSON
 historic_districts_geojson = gpd.read_file(
-    "Historic_Districts_of_New_Jersey (1).geojson"
+    "data/historic_districts.geojson"
 )
 
 # Re-project to a suitable projected CRS (e.g., UTM zone 18N for New Jersey)
@@ -24,14 +24,17 @@ centroids_gdf = projected_gdf[["OBJECTID", "NAME", "centroid"]].copy()
 centroids_gdf = centroids_gdf.set_geometry("centroid")
 
 # Load the municipal boundaries Shapefile
-municipal_boundaries = gpd.read_file("NJ_Municipal_Boundaries.zip")
+municipal_boundaries = gpd.read_file("data/nj_municipal_boundaries.zip")
 
 # Ensure both GeoDataFrames use the same coordinate reference system
 municipal_boundaries = municipal_boundaries.to_crs(centroids_gdf.crs)
 
 # Perform a spatial join to find which municipality each centroid is in
 centroids_with_municipalities = gpd.sjoin(
-    centroids_gdf, municipal_boundaries, how="left", predicate="intersects"
+    centroids_gdf,
+    municipal_boundaries,
+    how="left",
+    predicate="intersects",
 )
 
 # Print the column names to identify the correct ones
@@ -42,12 +45,13 @@ centroids_with_municipalities = centroids_with_municipalities.rename(
         "NAME_left": "Historic_District_Name",
         "NAME_right": "Municipality_Name",
         "GNIS_NAME": "Municipality_GNIS_Name",
+        "MUN_CODE": "Municipality_ID",
     }
 )
 
 # Adjust the column names based on the actual data
 # Replace 'municipality_column_name' with the actual column name for the municipality
-municipality_info_df = centroids_with_municipalities[
+historic_districts_with_municipalities = centroids_with_municipalities[
     [
         "OBJECTID",
         "Historic_District_Name",
@@ -55,13 +59,13 @@ municipality_info_df = centroids_with_municipalities[
         "MUN",
         "MUN_LABEL",
         "MUN_TYPE",
-        "MUN_CODE",
+        "Municipality_ID",
         "Municipality_GNIS_Name",
     ]
 ]
 
 # Save the result to a CSV file
-municipality_info_df.to_csv(
+historic_districts_with_municipalities.to_csv(
     "out/historic_districts_with_municipalities.csv",
     index=False,
 )
@@ -92,7 +96,7 @@ counties = [
     "Warren",
 ]
 
-os.makedirs("out/contacts", exist_ok=True)
+os.makedirs("data/contacts", exist_ok=True)
 
 url = "https://nj.gov/cgi-bin/dca/mayorssearch.pl"
 headers = {
@@ -125,7 +129,7 @@ headers = {
 #     response = requests.post(url, headers=headers, data=data)
 
 #     # Save the response content to a file
-#     file_path = os.path.join("out/contacts", f"{county}_contact.html")
+#     file_path = os.path.join("data/contacts", f"{county}_contact.html")
 #     with open(file_path, "w", encoding="utf-8") as file:
 #         file.write(response.text)
 
@@ -192,7 +196,7 @@ county_clerk_websites = {
 }
 
 # Directory containing the HTML files
-input_dir = "out/contacts"
+input_dir = "data/contacts"
 
 # List to store extracted data
 data = []
@@ -238,18 +242,31 @@ for filename in os.listdir(input_dir):
                         )
 
 contact_info_df = pd.DataFrame(data)
-
 output_csv = "out/municipality_info.csv"
 contact_info_df.to_csv(output_csv, index=False)
 
 print(f"Data saved to {output_csv}")
 
-contact_info_df.rename(columns={"Muni Code": "Municipality_ID"}, inplace=True)
-municipality_info_df.rename(columns={"MUN_CODE": "Municipality_ID"}, inplace=True)
+contact_info_df = pd.read_csv("out/municipality_info_with_filtered_emails.csv")
 
+historic_districts_with_municipalities["Municipality_ID"] = (
+    historic_districts_with_municipalities["Municipality_ID"]
+    .astype(str)
+    .str.lstrip("0")
+)
+contact_info_df["Muni Code"] = contact_info_df["Muni Code"].astype(str).str.lstrip("0")
+
+# First merge historic_districts_with_municipalities with contact_info_df
 combined_df = pd.merge(
-    municipality_info_df, contact_info_df, on="Municipality_ID", how="left"
-).rename(
+    historic_districts_with_municipalities,
+    contact_info_df,
+    left_on="Municipality_ID",
+    right_on="Muni Code",
+    how="left",
+)
+
+# Rename columns for clarity
+combined_df = combined_df.rename(
     columns={
         "Historic_District_Name": "Historic District Name",
         "COUNTY": "County",
@@ -258,10 +275,14 @@ combined_df = pd.merge(
         "MUN_TYPE": "Municipality Type",
         "Municipality_ID": "Municipality ID",
         "Municipality_GNIS_Name": "Municipality GNIS Name",
-    },
+    }
 )
 
-combined_df.drop(columns=["OBJECTID"], inplace=True)
+# Drop unnecessary columns
+columns_to_drop = ["OBJECTID", "Email Score"]
+for col in columns_to_drop:
+    if col in combined_df.columns:
+        combined_df.drop(columns=[col], inplace=True)
 
 grouped_df = combined_df.sort_values(by="Municipality ID")
 
@@ -269,4 +290,8 @@ os.makedirs("out/final", exist_ok=True)
 
 grouped_df.to_csv(
     "out/final/historic_districts_with_municipalities_and_contact_info.csv", index=False
+)
+
+print(
+    "Final CSV file created with historic districts, municipal websites, and filtered mayor emails."
 )
